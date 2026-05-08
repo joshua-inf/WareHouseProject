@@ -1,0 +1,227 @@
+@page "/register"
+@inject NavigationManager Navigation
+@inject IAuthService AuthService
+
+<style>
+    .success-message {
+        color: #27ae60;
+        margin-bottom: 15px;
+        text-align: center;
+        font-weight: bold;
+    }
+
+    .register-container {
+        display: flex;
+        min-height: 100vh;
+        font-family: 'Segoe UI', 'Arial', sans-serif;
+    }
+
+    .left-panel {
+        flex: 1;
+        background: linear-gradient(135deg, #2c3e50 0%, #1a1a2e 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .left-panel img {
+        width: 80%;
+        max-width: 350px;
+        border-radius: 12px;
+        box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+    }
+
+    .right-panel {
+        flex: 1;
+        background-color: #f8f9fa;
+        padding: 40px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+    }
+
+    h2 {
+        text-align: center;
+        margin-bottom: 25px;
+        color: #2c3e50;
+        font-weight: 700;
+        border-left: 5px solid #e67e22;
+        padding-left: 15px;
+    }
+
+    .form-group {
+        margin-bottom: 20px;
+    }
+
+    label {
+        font-weight: 600;
+        display: block;
+        margin-bottom: 8px;
+        color: #2c3e50;
+    }
+
+    .input-box {
+        width: 100%;
+        padding: 12px;
+        border: 1px solid #ced4da;
+        border-radius: 8px;
+        font-size: 14px;
+        transition: 0.2s;
+    }
+
+    .input-box:focus {
+        border-color: #e67e22;
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(230,126,34,0.2);
+    }
+
+    .submit-btn {
+        width: 100%;
+        padding: 12px;
+        background-color: #e67e22;
+        color: white;
+        border: none;
+        border-radius: 8px;
+        font-weight: bold;
+        font-size: 16px;
+        cursor: pointer;
+        transition: background 0.2s;
+    }
+
+    .submit-btn:hover {
+        background-color: #d35400;
+    }
+
+    .login-link {
+        text-align: center;
+        margin-top: 15px;
+    }
+
+    .login-link a {
+        color: #e67e22;
+        text-decoration: none;
+    }
+
+    .login-link a:hover {
+        text-decoration: underline;
+    }
+
+    .error-message {
+        color: #e74c3c;
+        margin-bottom: 15px;
+        text-align: center;
+        background: #fadbd8;
+        padding: 10px;
+        border-radius: 6px;
+    }
+</style>
+
+<div class="register-container">
+    <!-- Left Panel: Car Warehouse Image -->
+    <div class="left-panel">
+        <img src="/images/car_parts.jpg" alt="Car Parts" />
+    </div>
+
+    <!-- Right Panel: Registration Form -->
+    <div class="right-panel">
+        <h2>🚗 Register for Warehouse Access</h2>
+
+        @if (!string.IsNullOrEmpty(Message))
+        {
+            <div class="error-message">@Message</div>
+        }
+        @if (!string.IsNullOrEmpty(SuccessMessage))
+        {
+            <div class="success-message">@SuccessMessage</div>
+        }
+
+        <EditForm Model="registerModel" OnValidSubmit="HandleRegister">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+
+            <div class="form-group">
+                <label>Full Name</label>
+                <InputText @bind-Value="registerModel.Username" class="input-box" />
+            </div>
+
+            <div class="form-group">
+                <label>Email</label>
+                <InputText @bind-Value="registerModel.Email" type="email" class="input-box" />
+            </div>
+
+            <div class="form-group">
+                <label>Password</label>
+                <InputText @bind-Value="registerModel.Password" type="password" class="input-box" />
+            </div>
+
+            <div class="form-group">
+                <label>Role</label>
+                <InputSelect @bind-Value="registerModel.Role" class="input-box">
+                    <option value="">-- Select Warehouse Role --</option>
+                    <option value="Receiving Clerk">Receiving Clerk</option>
+                    <option value="Stock Clerk">Stock Clerk</option>
+                    <option value="Fulfillment Officer">Fulfillment Officer</option>
+                    <option value="Shipping Officer">Shipping Officer</option>
+                    <option value="Administrator">Administrator</option>
+                </InputSelect>
+            </div>
+
+            <button type="submit" class="submit-btn">Sign Up</button>
+        </EditForm>
+
+        <p class="login-link">
+            Already have an account? <a href="/login">Sign in</a>
+        </p>
+    </div>
+</div>
+
+@code {
+    // ********************
+    // * EXACT SAME LOGIC *
+    // ********************
+    private RegisterModel registerModel = new();
+    private string Message = "";
+    private string SuccessMessage = "";
+
+    private async Task HandleRegister()
+    {
+        if (string.IsNullOrWhiteSpace(registerModel.Username) ||
+            string.IsNullOrWhiteSpace(registerModel.Email) ||
+            string.IsNullOrWhiteSpace(registerModel.Password) ||
+            string.IsNullOrWhiteSpace(registerModel.Role))
+        {
+            Message = "Please fill in all fields (Full Name, Email, Password, and Role).";
+            SuccessMessage = "";
+            return;
+        }
+
+        var result = await AuthService.RegisterUserAsync(
+            registerModel.Username,
+            registerModel.Email,
+            registerModel.Password,
+            registerModel.Role
+        );
+
+        if (result)
+        {
+            SuccessMessage = "Registration successful! Redirecting to login...";
+            Message = "";
+            StateHasChanged();
+            await Task.Delay(2000);
+            Navigation.NavigateTo("/login");
+        }
+        else
+        {
+            Message = "Username already exists.";
+            SuccessMessage = "";
+        }
+    }
+
+    public class RegisterModel
+    {
+        public string Username { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+    }
+}

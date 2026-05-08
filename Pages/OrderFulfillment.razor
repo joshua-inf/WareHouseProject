@@ -1,0 +1,205 @@
+@page "/fulfillment"
+@using Microsoft.EntityFrameworkCore
+@using HealthRecordsApp.Data
+@using HealthRecordsApp.Models
+@using HealthRecordsApp.Services
+@inject HealthDbContext DbContext
+@inject NavigationManager Navigation
+@inject IUserSessionService UserSession
+
+<h3>📦 Order Fulfillment Module</h3>
+<p>Retrieve customer orders, locate products, deduct inventory, and notify Order Processing.</p>
+<hr />
+
+<div class="row">
+    <div class="col-md-5">
+        <h4>Pending Orders (Status: New)</h4>
+        <div class="list-group">
+            @foreach (var order in pendingOrders)
+            {
+                <button type="button"
+                        class="list-group-item list-group-item-action @(selectedOrder?.OrderID == order.OrderID ? "active" : "")"
+                        @onclick="() => SelectOrder(order)">
+                    <strong>@order.OrderNumber</strong> - @order.CustomerName
+                    <span class="badge bg-secondary float-end">@order.OrderItems?.Count items</span>
+                </button>
+            }
+        </div>
+        @if (!pendingOrders.Any())
+        {
+            <p>No pending customer orders.</p>
+        }
+    </div>
+
+    <div class="col-md-7">
+        @if (selectedOrder != null)
+        {
+            <h4>Order @selectedOrder.OrderNumber - @selectedOrder.CustomerName</h4>
+            <table class="table table-bordered">
+                <thead>
+                    <tr>
+                        <th>Product</th>
+                        <th>Requested Qty</th>
+                        <th>Available Stock</th>
+                        <th>Fulfillment Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in selectedOrder.OrderItems)
+                    {
+                        var available = GetAvailableStock(item.ProductID);
+                        var canFulfill = available >= item.Quantity;
+                        <tr>
+                            <td>@item.Product?.Name</td>
+                            <td>@item.Quantity</td>
+                            <td class="@(canFulfill ? "text-success" : "text-danger")">@available</td>
+                            <td>@(canFulfill ? "✅ Available" : "❌ Insufficient stock")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            @if (allItemsAvailable)
+            {
+                <button class="btn btn-success" @onclick="FulfillOrder">Fulfill Order</button>
+                <span class="ms-3 text-muted">All items are available.</span>
+            }
+            else
+            {
+                <div class="alert alert-warning">Some items have insufficient stock. Cannot fulfill this order.</div>
+            }
+
+            <span class="text-success ms-3">@successMessage</span>
+            <span class="text-danger ms-3">@errorMessage</span>
+        }
+        else
+        {
+            <p>Select an order from the left to view details.</p>
+        }
+    </div>
+</div>
+
+@code {
+    private List<CustomerOrder> pendingOrders = new();
+    private CustomerOrder? selectedOrder;
+    private string successMessage = "";
+    private string errorMessage = "";
+
+    // Helper to cache available stock per product
+    private Dictionary<int, int> stockCache = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Authorization: only Fulfillment Officer or Admin
+        var user = await UserSession.GetCurrentUserAsync();
+        if (user == null || !AuthorizationHelper.HasAccessToPage(user.Role, "/fulfillment"))
+        {
+            Navigation.NavigateTo("/dashboard");
+            return;
+        }
+
+        await LoadPendingOrders();
+    }
+
+    private async Task LoadPendingOrders()
+    {
+        pendingOrders = await DbContext.CustomerOrders
+            .Include(o => o.OrderItems)
+                .ThenInclude(oi => oi.Product)
+            .Where(o => o.Status == "New")
+            .OrderBy(o => o.OrderDate)
+            .ToListAsync();
+
+        // Pre-cache available stock for all products in all orders
+        var allProductIds = pendingOrders.SelectMany(o => o.OrderItems.Select(i => i.ProductID)).Distinct();
+        foreach (var pid in allProductIds)
+        {
+            var totalStock = await DbContext.Inventory.Where(i => i.ProductID == pid).SumAsync(i => i.QuantityOnHand);
+            stockCache[pid] = totalStock;
+        }
+    }
+
+    private void SelectOrder(CustomerOrder order)
+    {
+        selectedOrder = order;
+        successMessage = "";
+        errorMessage = "";
+    }
+
+    private int GetAvailableStock(int productId)
+    {
+        return stockCache.GetValueOrDefault(productId, 0);
+    }
+
+    private bool allItemsAvailable
+    {
+        get
+        {
+            if (selectedOrder == null) return false;
+            return selectedOrder.OrderItems.All(item => GetAvailableStock(item.ProductID) >= item.Quantity);
+        }
+    }
+
+    private async Task FulfillOrder()
+    {
+        if (selectedOrder == null) return;
+
+        try
+        {
+            // Begin transaction to ensure consistency
+            using var transaction = await DbContext.Database.BeginTransactionAsync();
+
+            foreach (var item in selectedOrder.OrderItems)
+            {
+                int needed = item.Quantity;
+                // Get inventory records for this product, ordered by location (any order)
+                var inventories = await DbContext.Inventory
+                    .Where(i => i.ProductID == item.ProductID && i.QuantityOnHand > 0)
+                    .OrderBy(i => i.InventoryID) // just deterministic
+                    .ToListAsync();
+
+                foreach (var inv in inventories)
+                {
+                    if (needed <= 0) break;
+                    int deduct = Math.Min(needed, inv.QuantityOnHand);
+                    inv.QuantityOnHand -= deduct;
+                    needed -= deduct;
+                    DbContext.Inventory.Update(inv);
+                }
+
+                if (needed > 0)
+                    throw new Exception($"Insufficient stock for product {item.Product?.Name}. Required {item.Quantity}, available {item.Quantity - needed}.");
+            }
+
+            // Mark order as Fulfilled
+            selectedOrder.Status = "Fulfilled";
+            DbContext.CustomerOrders.Update(selectedOrder);
+
+            await DbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            // Send notification to Order Processing Department
+            var notification = new Notification
+            {
+                RecipientRole = "Order Processing",
+                Message = $"Order #{selectedOrder.OrderNumber} has been fulfilled and is ready for shipping.",
+                IsRead = false,
+                CreatedAt = DateTime.Now
+            };
+            DbContext.Notifications.Add(notification);
+            await DbContext.SaveChangesAsync();
+
+            successMessage = $"Order {selectedOrder.OrderNumber} fulfilled. Order Processing notified.";
+            errorMessage = "";
+
+            // Refresh orders list and reset selection
+            await LoadPendingOrders();
+            selectedOrder = null;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Fulfillment failed: {ex.Message}";
+            successMessage = "";
+        }
+    }
+}

@@ -1,0 +1,113 @@
+@page "/notifications"
+@using Microsoft.EntityFrameworkCore
+@using HealthRecordsApp.Data
+@using HealthRecordsApp.Models
+@using HealthRecordsApp.Services
+@inject HealthDbContext DbContext
+@inject NavigationManager Navigation
+@inject IUserSessionService UserSession
+
+<h3>🔔 Notifications</h3>
+<p>View inter-department notifications relevant to your role.</p>
+<hr />
+
+<div class="row mb-3">
+    <div class="col-md-6">
+        <button class="btn btn-primary" @onclick="LoadNotifications">Refresh</button>
+    </div>
+    <div class="col-md-6 text-end">
+        <span class="badge bg-danger">Unread: @unreadCount</span>
+    </div>
+</div>
+
+@if (notifications.Any())
+{
+    <table class="table table-striped table-bordered">
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th>Message</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var notif in notifications)
+            {
+                <tr class="@(notif.IsRead ? "" : "table-warning")">
+                    <td>@notif.CreatedAt.ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>@notif.Message</td>
+                    <td>@(notif.IsRead ? "Read" : "Unread")</td>
+                    <td>
+                        @if (!notif.IsRead)
+                        {
+                            <button class="btn btn-sm btn-success" @onclick="() => MarkAsRead(notif.NotificationID)">Mark as Read</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+else
+{
+    <p>No notifications found for your role.</p>
+}
+
+@code {
+    private List<Notification> notifications = new();
+    private int unreadCount = 0;
+    private string? currentUserRole;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await UserSession.GetCurrentUserAsync();
+        if (user == null)
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+        currentUserRole = user.Role;
+
+        // Check if the user's role is allowed to view notifications
+        var allowedRoles = new[] { "Administrator", "Accounts Payable", "Order Processing", "Fulfillment Officer" };
+        if (!allowedRoles.Contains(currentUserRole))
+        {
+            Navigation.NavigateTo("/dashboard");
+            return;
+        }
+
+        await LoadNotifications();
+    }
+
+    private async Task LoadNotifications()
+    {
+        // Get notifications for the user's role (or all if Admin)
+        if (currentUserRole == "Administrator")
+        {
+            notifications = await DbContext.Notifications
+                .OrderByDescending(n => n.CreatedAt)
+                .ToListAsync();
+        }
+        else
+        {
+            notifications = await DbContext.Notifications
+                .Where(n => n.RecipientRole == currentUserRole)
+                .OrderByDescending(n => n.CreatedAt)
+                .ToListAsync();
+        }
+        unreadCount = notifications.Count(n => !n.IsRead);
+        StateHasChanged();
+    }
+
+    private async Task MarkAsRead(int notificationId)
+    {
+        var notif = await DbContext.Notifications.FindAsync(notificationId);
+        if (notif != null)
+        {
+            notif.IsRead = true;
+            await DbContext.SaveChangesAsync();
+            await LoadNotifications();
+        }
+    }
+}

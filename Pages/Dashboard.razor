@@ -1,0 +1,120 @@
+@page "/"
+@page "/dashboard"
+@using Microsoft.EntityFrameworkCore
+@using HealthRecordsApp.Data
+@using HealthRecordsApp.Services
+@inject IServiceProvider ServiceProvider
+@inject NavigationManager Navigation
+@inject IUserSessionService UserSession
+
+<h2>📊 Warehouse Dashboard</h2>
+<hr />
+
+<div class="row">
+    <div class="col-md-3">
+        <div class="card text-white bg-primary mb-3">
+            <div class="card-header">Total Products</div>
+            <div class="card-body">
+                <h3 class="card-title">@totalProducts</h3>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-warning mb-3">
+            <div class="card-header">Pending Orders</div>
+            <div class="card-body">
+                <h3 class="card-title">@pendingOrders</h3>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-success mb-3">
+            <div class="card-header">Shipped Today</div>
+            <div class="card-body">
+                <h3 class="card-title">@shippedToday</h3>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-danger mb-3">
+            <div class="card-header">Low Stock Items</div>
+            <div class="card-body">
+                <h3 class="card-title">@lowStockCount</h3>
+            </div>
+        </div>
+    </div>
+</div>
+
+<h3>⚠️ Low Stock Alerts</h3>
+@if (lowStockProducts.Any())
+{
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>SKU</th>
+                <th>Product Name</th>
+                <th>Current Stock</th>
+                <th>Reorder Level</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var item in lowStockProducts)
+            {
+                <tr>
+                    <td>@item.SKU</td>
+                    <td>@item.Name</td>
+                    <td>@item.CurrentStock</td>
+                    <td>@item.ReorderLevel</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+else
+{
+    <p>✅ All stock levels are healthy.</p>
+}
+
+@code {
+    private int totalProducts = 0;
+    private int pendingOrders = 0;
+    private int shippedToday = 0;
+    private int lowStockCount = 0;
+    private List<LowStockItem> lowStockProducts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Authorization: only allow authenticated users
+        var user = await UserSession.GetCurrentUserAsync();
+        if (user == null)
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+
+        await LoadMockData();
+    }
+
+    private async Task LoadMockData()
+    {
+        totalProducts = 124;
+        pendingOrders = 8;
+        shippedToday = 3;
+        lowStockProducts = new List<LowStockItem>
+        {
+            new() { SKU = "BRK-001", Name = "Brake Pads (Set)", CurrentStock = 5, ReorderLevel = 10 },
+            new() { SKU = "OIL-5W30", Name = "Engine Oil 5W-30", CurrentStock = 2, ReorderLevel = 15 },
+            new() { SKU = "FLT-022", Name = "Oil Filter", CurrentStock = 4, ReorderLevel = 10 }
+        };
+        lowStockCount = lowStockProducts.Count;
+        await Task.CompletedTask;
+    }
+
+    public class LowStockItem
+    {
+        public string SKU { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public int CurrentStock { get; set; }
+        public int ReorderLevel { get; set; }
+    }
+}

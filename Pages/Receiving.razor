@@ -1,0 +1,191 @@
+@page "/receiving"
+@using Microsoft.EntityFrameworkCore
+@using HealthRecordsApp.Data
+@using HealthRecordsApp.Models
+@using HealthRecordsApp.Services
+@inject HealthDbContext DbContext
+@inject NavigationManager Navigation
+@inject IUserSessionService UserSession
+
+<h3>📥 Receiving Module</h3>
+<p>Match incoming shipments against purchase orders and notify Accounts Payable.</p>
+<hr />
+
+<div class="row">
+    <div class="col-md-4">
+        <h4>Open Purchase Orders</h4>
+        <div class="list-group">
+            @foreach (var po in openPOs)
+            {
+                <button type="button"
+                        class="list-group-item list-group-item-action @(selectedPO?.PONumber == po.PONumber ? "active" : "")"
+                        @onclick="() => SelectPO(po)">
+                    PO #@po.PONumber - @po.VendorName
+                    <span class="badge bg-secondary float-end">@po.POItems?.Count items</span>
+                </button>
+            }
+        </div>
+        @if (!openPOs.Any())
+        {
+            <p>No open purchase orders.</p>
+        }
+    </div>
+
+    <div class="col-md-8">
+        @if (selectedPO != null)
+        {
+            <h4>PO #@selectedPO.PONumber - @selectedPO.VendorName</h4>
+            <table class="table table-bordered">
+                <thead>
+                    <tr>
+                        <th>Product</th>
+                        <th>Ordered</th>
+                        <th>Already Received</th>
+                        <th>Quantity to Receive</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in selectedPO.POItems)
+                    {
+                        var remaining = item.QuantityOrdered - item.QuantityReceived;
+                        <tr>
+                            <td>@item.Product?.Name</td>
+                            <td>@item.QuantityOrdered</td>
+                            <td>@item.QuantityReceived</td>
+                            <td>
+                                <input type="number"
+                                       class="form-control"
+                                       style="width:100px"
+                                       @bind="receiveQuantities[item.POItemID]"
+                                       min="0"
+                                       max="@remaining" />
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <button class="btn btn-primary" @onclick="ReceiveItems">Receive Checked Items</button>
+            <span class="text-success ms-3">@successMessage</span>
+            <span class="text-danger ms-3">@errorMessage</span>
+        }
+        else
+        {
+            <p>Select a purchase order from the left.</p>
+        }
+    </div>
+</div>
+
+@code {
+    private List<PurchaseOrder> openPOs = new();
+    private PurchaseOrder? selectedPO;
+    private Dictionary<int, int> receiveQuantities = new();
+    private string successMessage = "";
+    private string errorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Authorization check
+        var user = await UserSession.GetCurrentUserAsync();
+        if (user == null || !AuthorizationHelper.HasAccessToPage(user.Role, "/receiving"))
+        {
+            Navigation.NavigateTo("/dashboard");
+            return;
+        }
+
+        await LoadOpenPOs();
+    }
+
+    private async Task LoadOpenPOs()
+    {
+        openPOs = await DbContext.PurchaseOrders
+            .Include(po => po.POItems)
+                .ThenInclude(pi => pi.Product)
+            .Where(po => po.Status != "Closed")
+            .ToListAsync();
+    }
+
+    private void SelectPO(PurchaseOrder po)
+    {
+        selectedPO = po;
+        receiveQuantities.Clear();
+        foreach (var item in selectedPO.POItems)
+        {
+            receiveQuantities[item.POItemID] = 0;
+        }
+        successMessage = "";
+        errorMessage = "";
+    }
+
+    private async Task ReceiveItems()
+    {
+        if (selectedPO == null) return;
+
+        try
+        {
+            bool anyReceived = false;
+
+            foreach (var item in selectedPO.POItems)
+            {
+                int qty = receiveQuantities.GetValueOrDefault(item.POItemID, 0);
+                if (qty > 0)
+                {
+                    // 1. Update received quantity
+                    item.QuantityReceived += qty;
+
+                    // 2. Add to pending stocking (to be assigned a location later)
+                    var pending = new PendingStocking
+                    {
+                        SourceType = "Vendor",
+                        ProductID = item.ProductID,
+                        Quantity = qty,
+                        LocationID = null
+                    };
+                    DbContext.PendingStocking.Add(pending);
+
+                    anyReceived = true;
+                }
+            }
+
+            if (!anyReceived)
+            {
+                errorMessage = "No quantities entered to receive.";
+                successMessage = "";
+                return;
+            }
+
+            // 3. If all items fully received, close the PO
+            bool allFullyReceived = selectedPO.POItems.All(i => i.QuantityReceived >= i.QuantityOrdered);
+            if (allFullyReceived)
+                selectedPO.Status = "Closed";
+
+            // 4. Save changes to database
+            await DbContext.SaveChangesAsync();
+
+            // 5. Notify Accounts Payable
+            var notification = new Notification
+            {
+                RecipientRole = "Accounts Payable",
+                Message = $"PO #{selectedPO.PONumber} from {selectedPO.VendorName} has been partially/fully received. Please process payment.",
+                IsRead = false,
+                CreatedAt = DateTime.Now
+            };
+            DbContext.Notifications.Add(notification);
+            await DbContext.SaveChangesAsync();
+
+            successMessage = $"Successfully received items for PO #{selectedPO.PONumber}. Accounts Payable notified.";
+            errorMessage = "";
+
+            // Refresh the list of open POs and reset selection
+            await LoadOpenPOs();
+            if (openPOs.Any())
+                SelectPO(openPOs.First());
+            else
+                selectedPO = null;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error: {ex.Message}";
+            successMessage = "";
+        }
+    }
+}

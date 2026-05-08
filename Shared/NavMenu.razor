@@ -1,0 +1,113 @@
+﻿@inject IUserSessionService UserSession
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<div class="top-row ps-3 navbar navbar-dark">
+    <div class="container-fluid">
+        <a class="navbar-brand" href="">AutoParts Warehouse</a>
+        <button title="Navigation menu" class="navbar-toggler" @onclick="ToggleNavMenu">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+    </div>
+</div>
+
+<div class="@NavMenuCssClass nav-scrollable" @onclick="ToggleNavMenu">
+    <nav class="flex-column">
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="/dashboard" Match="NavLinkMatch.Prefix">
+                <span class="oi oi-dashboard" aria-hidden="true"></span> Dashboard
+            </NavLink>
+        </div>
+
+        @if (HasRole("Receiving Clerk") || HasRole("Administrator"))
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/receiving">
+                    <span class="oi oi-inbox" aria-hidden="true"></span> Receiving
+                </NavLink>
+            </div>
+        }
+
+        @if (HasRole("Stock Clerk") || HasRole("Administrator"))
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/stocking">
+                    <span class="oi oi-layers" aria-hidden="true"></span> Stocking
+                </NavLink>
+            </div>
+        }
+
+        @if (HasRole("Fulfillment Officer") || HasRole("Administrator"))
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/fulfillment">
+                    <span class="oi oi-cart" aria-hidden="true"></span> Order Fulfillment
+                </NavLink>
+            </div>
+        }
+
+        @if (HasRole("Shipping Officer") || HasRole("Administrator"))
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/shipping">
+                    <span class="oi oi-truck" aria-hidden="true"></span> Shipping
+                </NavLink>
+            </div>
+        }
+
+        @if (HasRole("Accounts Payable") || HasRole("Fulfillment Officer") || HasRole("Administrator"))
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/notifications">
+                    <span class="oi oi-bell" aria-hidden="true"></span> Notifications
+                </NavLink>
+            </div>
+        }
+
+        <div class="nav-item px-3">
+            <a class="nav-link" href="#" @onclick="Logout">
+                <span class="oi oi-account-logout" aria-hidden="true"></span> Logout
+            </a>
+        </div>
+    </nav>
+</div>
+
+@code {
+    private bool collapseNavMenu = true;
+    private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
+    private User? currentUser;
+
+    protected override async Task OnInitializedAsync()
+    {
+        currentUser = await UserSession.GetCurrentUserAsync();
+        UserSession.OnChange += OnUserChanged;
+    }
+
+    private async void OnUserChanged()
+    {
+        currentUser = await UserSession.GetCurrentUserAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private bool HasRole(string role)
+    {
+        if (currentUser == null) return false;
+        return currentUser.Role == role || currentUser.Role == "Administrator";
+    }
+
+    private void ToggleNavMenu()
+    {
+        collapseNavMenu = !collapseNavMenu;
+    }
+
+    private async Task Logout()
+    {
+        await UserSession.LogoutAsync();
+        Navigation.NavigateTo("/login", forceLoad: true);
+    }
+
+    public void Dispose()
+    {
+        UserSession.OnChange -= OnUserChanged;
+    }
+}

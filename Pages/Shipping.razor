@@ -1,0 +1,157 @@
+@page "/shipping"
+@using Microsoft.EntityFrameworkCore
+@using HealthRecordsApp.Data
+@using HealthRecordsApp.Models
+@using HealthRecordsApp.Services
+@inject HealthDbContext DbContext
+@inject NavigationManager Navigation
+@inject IUserSessionService UserSession
+
+<h3>🚚 Shipping Module</h3>
+<p>Prepare filled orders for shipping, record carrier/tracking, and notify Order Processing.</p>
+<hr />
+
+<div class="row">
+    <div class="col-md-5">
+        <h4>Fulfilled Orders (Ready to Ship)</h4>
+        <div class="list-group">
+            @foreach (var order in fulfilledOrders)
+            {
+                <button type="button"
+                        class="list-group-item list-group-item-action @(selectedOrder?.OrderID == order.OrderID ? "active" : "")"
+                        @onclick="() => SelectOrder(order)">
+                    <strong>@order.OrderNumber</strong> - @order.CustomerName
+                    <span class="badge bg-secondary float-end">@order.OrderItems?.Count items</span>
+                </button>
+            }
+        </div>
+        @if (!fulfilledOrders.Any())
+        {
+            <p>No fulfilled orders ready for shipping.</p>
+        }
+    </div>
+
+    <div class="col-md-7">
+        @if (selectedOrder != null)
+        {
+            <h4>Ship Order: @selectedOrder.OrderNumber - @selectedOrder.CustomerName</h4>
+
+            <div class="mb-3">
+                <label class="form-label">Carrier</label>
+                <input type="text" class="form-control" @bind="carrier" placeholder="e.g., FedEx, DHL, UPS" />
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Tracking Number</label>
+                <input type="text" class="form-control" @bind="trackingNumber" placeholder="Enter tracking number" />
+            </div>
+
+            <button class="btn btn-primary" @onclick="ShipOrder">Mark as Shipped</button>
+            <span class="text-success ms-3">@successMessage</span>
+            <span class="text-danger ms-3">@errorMessage</span>
+        }
+        else
+        {
+            <p>Select an order from the left to ship.</p>
+        }
+    </div>
+</div>
+
+@code {
+    private List<CustomerOrder> fulfilledOrders = new();
+    private CustomerOrder? selectedOrder;
+    private string carrier = "";
+    private string trackingNumber = "";
+    private string successMessage = "";
+    private string errorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Authorization: only Shipping Officer or Admin
+        var user = await UserSession.GetCurrentUserAsync();
+        if (user == null || !AuthorizationHelper.HasAccessToPage(user.Role, "/shipping"))
+        {
+            Navigation.NavigateTo("/dashboard");
+            return;
+        }
+
+        await LoadFulfilledOrders();
+    }
+
+    private async Task LoadFulfilledOrders()
+    {
+        fulfilledOrders = await DbContext.CustomerOrders
+            .Include(o => o.OrderItems)
+            .Where(o => o.Status == "Fulfilled")
+            .OrderBy(o => o.OrderDate)
+            .ToListAsync();
+    }
+
+    private void SelectOrder(CustomerOrder order)
+    {
+        selectedOrder = order;
+        carrier = "";
+        trackingNumber = "";
+        successMessage = "";
+        errorMessage = "";
+    }
+
+    private async Task ShipOrder()
+    {
+        if (selectedOrder == null) return;
+        if (string.IsNullOrWhiteSpace(carrier) || string.IsNullOrWhiteSpace(trackingNumber))
+        {
+            errorMessage = "Please enter both carrier and tracking number.";
+            successMessage = "";
+            return;
+        }
+
+        try
+        {
+            // Begin transaction
+            using var transaction = await DbContext.Database.BeginTransactionAsync();
+
+            // 1. Update order status to "Shipped"
+            selectedOrder.Status = "Shipped";
+            DbContext.CustomerOrders.Update(selectedOrder);
+
+            // 2. Create Shipment record
+            var shipment = new Shipment
+            {
+                OrderID = selectedOrder.OrderID,
+                Carrier = carrier,
+                TrackingNumber = trackingNumber,
+                ShippedDate = DateTime.Now,
+                Status = "Shipped"
+            };
+            DbContext.Shipments.Add(shipment);
+
+            await DbContext.SaveChangesAsync();
+
+            // 3. Notify Order Processing Department (or Fulfillment Officer)
+            var notification = new Notification
+            {
+                RecipientRole = "Order Processing",  // or "Fulfillment Officer"
+                Message = $"Order #{selectedOrder.OrderNumber} has been shipped via {carrier}. Tracking: {trackingNumber}",
+                IsRead = false,
+                CreatedAt = DateTime.Now
+            };
+            DbContext.Notifications.Add(notification);
+            await DbContext.SaveChangesAsync();
+
+            await transaction.CommitAsync();
+
+            successMessage = $"Order {selectedOrder.OrderNumber} shipped. Notification sent to Order Processing.";
+            errorMessage = "";
+
+            // Refresh list and reset selection
+            await LoadFulfilledOrders();
+            selectedOrder = null;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Shipping failed: {ex.Message}";
+            successMessage = "";
+        }
+    }
+}
