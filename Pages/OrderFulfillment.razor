@@ -11,6 +11,11 @@
 <p>Retrieve customer orders, locate products, deduct inventory, and notify Order Processing.</p>
 <hr />
 
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
 <div class="row">
     <div class="col-md-5">
         <h4>Pending Orders (Status: New)</h4>
@@ -45,7 +50,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var item in selectedOrder.OrderItems)
+                    @foreach (var item in (selectedOrder.OrderItems ?? new List<OrderItem>()))
                     {
                         var available = GetAvailableStock(item.ProductID);
                         var canFulfill = available >= item.Quantity;
@@ -90,32 +95,47 @@
 
     protected override async Task OnInitializedAsync()
     {
-        // Authorization: only Fulfillment Officer or Admin
-        var user = await UserSession.GetCurrentUserAsync();
-        if (user == null || !AuthorizationHelper.HasAccessToPage(user.Role, "/fulfillment"))
+        try
         {
-            Navigation.NavigateTo("/dashboard");
-            return;
-        }
+            var user = await UserSession.GetCurrentUserAsync();
+            if (user == null || !AuthorizationHelper.HasAccessToPage(user.Role, "/fulfillment"))
+            {
+                Navigation.NavigateTo("/dashboard");
+                return;
+            }
 
-        await LoadPendingOrders();
+            await LoadPendingOrders();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Initialization error: {ex.Message}";
+            successMessage = "";
+        }
     }
 
     private async Task LoadPendingOrders()
     {
-        pendingOrders = await DbContext.CustomerOrders
-            .Include(o => o.OrderItems)
-                .ThenInclude(oi => oi.Product)
-            .Where(o => o.Status == "New")
-            .OrderBy(o => o.OrderDate)
-            .ToListAsync();
-
-        // Pre-cache available stock for all products in all orders
-        var allProductIds = pendingOrders.SelectMany(o => o.OrderItems.Select(i => i.ProductID)).Distinct();
-        foreach (var pid in allProductIds)
+        try
         {
-            var totalStock = await DbContext.Inventory.Where(i => i.ProductID == pid).SumAsync(i => i.QuantityOnHand);
-            stockCache[pid] = totalStock;
+            pendingOrders = await DbContext.CustomerOrders
+                .Include(o => o.OrderItems)
+                    .ThenInclude(oi => oi.Product)
+                .Where(o => o.Status == "New")
+                .OrderBy(o => o.OrderDate)
+                .ToListAsync();
+
+            // Pre-cache available stock for all products in all orders
+            var allProductIds = pendingOrders.SelectMany(o => o.OrderItems?.Select(i => i.ProductID) ?? new List<int>()).Distinct();
+            foreach (var pid in allProductIds)
+            {
+                var totalStock = await DbContext.Inventory.Where(i => i.ProductID == pid).SumAsync(i => i.QuantityOnHand);
+                stockCache[pid] = totalStock;
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error loading orders: {ex.Message}";
+            successMessage = "";
         }
     }
 
@@ -136,7 +156,8 @@
         get
         {
             if (selectedOrder == null) return false;
-            return selectedOrder.OrderItems.All(item => GetAvailableStock(item.ProductID) >= item.Quantity);
+            var items = selectedOrder.OrderItems ?? new List<OrderItem>();
+            return items.All(item => GetAvailableStock(item.ProductID) >= item.Quantity);
         }
     }
 
@@ -146,16 +167,14 @@
 
         try
         {
-            // Begin transaction to ensure consistency
             using var transaction = await DbContext.Database.BeginTransactionAsync();
 
-            foreach (var item in selectedOrder.OrderItems)
+            foreach (var item in (selectedOrder.OrderItems ?? new List<OrderItem>()))
             {
                 int needed = item.Quantity;
-                // Get inventory records for this product, ordered by location (any order)
                 var inventories = await DbContext.Inventory
                     .Where(i => i.ProductID == item.ProductID && i.QuantityOnHand > 0)
-                    .OrderBy(i => i.InventoryID) // just deterministic
+                    .OrderBy(i => i.InventoryID)
                     .ToListAsync();
 
                 foreach (var inv in inventories)
@@ -171,14 +190,12 @@
                     throw new Exception($"Insufficient stock for product {item.Product?.Name}. Required {item.Quantity}, available {item.Quantity - needed}.");
             }
 
-            // Mark order as Fulfilled
             selectedOrder.Status = "Fulfilled";
             DbContext.CustomerOrders.Update(selectedOrder);
 
             await DbContext.SaveChangesAsync();
             await transaction.CommitAsync();
 
-            // Send notification to Order Processing Department
             var notification = new Notification
             {
                 RecipientRole = "Order Processing",
@@ -192,7 +209,6 @@
             successMessage = $"Order {selectedOrder.OrderNumber} fulfilled. Order Processing notified.";
             errorMessage = "";
 
-            // Refresh orders list and reset selection
             await LoadPendingOrders();
             selectedOrder = null;
         }

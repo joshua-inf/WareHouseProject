@@ -11,6 +11,11 @@
 <p>Prepare filled orders for shipping, record carrier/tracking, and notify Order Processing.</p>
 <hr />
 
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
 <div class="row">
     <div class="col-md-5">
         <h4>Fulfilled Orders (Ready to Ship)</h4>
@@ -67,24 +72,39 @@
 
     protected override async Task OnInitializedAsync()
     {
-        // Authorization: only Shipping Officer or Admin
-        var user = await UserSession.GetCurrentUserAsync();
-        if (user == null || !AuthorizationHelper.HasAccessToPage(user.Role, "/shipping"))
+        try
         {
-            Navigation.NavigateTo("/dashboard");
-            return;
-        }
+            var user = await UserSession.GetCurrentUserAsync();
+            if (user == null || !AuthorizationHelper.HasAccessToPage(user.Role, "/shipping"))
+            {
+                Navigation.NavigateTo("/dashboard");
+                return;
+            }
 
-        await LoadFulfilledOrders();
+            await LoadFulfilledOrders();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Initialization error: {ex.Message}";
+            successMessage = "";
+        }
     }
 
     private async Task LoadFulfilledOrders()
     {
-        fulfilledOrders = await DbContext.CustomerOrders
-            .Include(o => o.OrderItems)
-            .Where(o => o.Status == "Fulfilled")
-            .OrderBy(o => o.OrderDate)
-            .ToListAsync();
+        try
+        {
+            fulfilledOrders = await DbContext.CustomerOrders
+                .Include(o => o.OrderItems)
+                .Where(o => o.Status == "Fulfilled")
+                .OrderBy(o => o.OrderDate)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error loading fulfilled orders: {ex.Message}";
+            successMessage = "";
+        }
     }
 
     private void SelectOrder(CustomerOrder order)
@@ -108,14 +128,11 @@
 
         try
         {
-            // Begin transaction
             using var transaction = await DbContext.Database.BeginTransactionAsync();
 
-            // 1. Update order status to "Shipped"
             selectedOrder.Status = "Shipped";
             DbContext.CustomerOrders.Update(selectedOrder);
 
-            // 2. Create Shipment record
             var shipment = new Shipment
             {
                 OrderID = selectedOrder.OrderID,
@@ -128,10 +145,9 @@
 
             await DbContext.SaveChangesAsync();
 
-            // 3. Notify Order Processing Department (or Fulfillment Officer)
             var notification = new Notification
             {
-                RecipientRole = "Order Processing",  // or "Fulfillment Officer"
+                RecipientRole = "Order Processing",
                 Message = $"Order #{selectedOrder.OrderNumber} has been shipped via {carrier}. Tracking: {trackingNumber}",
                 IsRead = false,
                 CreatedAt = DateTime.Now
@@ -144,7 +160,6 @@
             successMessage = $"Order {selectedOrder.OrderNumber} shipped. Notification sent to Order Processing.";
             errorMessage = "";
 
-            // Refresh list and reset selection
             await LoadFulfilledOrders();
             selectedOrder = null;
         }

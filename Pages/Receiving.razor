@@ -11,6 +11,14 @@
 <p>Match incoming shipments against purchase orders and notify Accounts Payable.</p>
 <hr />
 
+<div class="row mb-3">
+    <div class="col-md-12 text-end">
+        <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#addProductModal">
+            + Add New Product
+        </button>
+    </div>
+</div>
+
 <div class="row">
     <div class="col-md-4">
         <h4>Open Purchase Orders</h4>
@@ -75,6 +83,55 @@
     </div>
 </div>
 
+<!-- Modal for adding new product -->
+<div class="modal fade" id="addProductModal" tabindex="-1" aria-labelledby="addProductModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="addProductModalLabel">Add New Product to Inventory</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">SKU</label>
+                    <input type="text" class="form-control" @bind="newProduct.SKU" placeholder="e.g., BRK-002" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Product Name</label>
+                    <input type="text" class="form-control" @bind="newProduct.Name" placeholder="e.g., Ceramic Brake Pads" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Category</label>
+                    <input type="text" class="form-control" @bind="newProduct.Category" placeholder="e.g., Brakes" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Unit Price</label>
+                    <input type="number" step="0.01" class="form-control" @bind="newProduct.UnitPrice" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Reorder Level</label>
+                    <input type="number" class="form-control" @bind="newProduct.ReorderLevel" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Quantity to Order (PO)</label>
+                    <input type="number" class="form-control" @bind="newProduct.OrderQuantity" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Vendor Name</label>
+                    <input type="text" class="form-control" @bind="newProduct.VendorName" placeholder="e.g., AutoParts Inc." />
+                </div>
+                <div class="alert alert-warning">
+                    This will create a new purchase order for this product.
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" @onclick="CreateNewProductAndPO">Create & Add to Receiving</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 @code {
     private List<PurchaseOrder> openPOs = new();
     private PurchaseOrder? selectedPO;
@@ -82,9 +139,11 @@
     private string successMessage = "";
     private string errorMessage = "";
 
+    // New product model for the modal
+    private NewProductModel newProduct = new();
+
     protected override async Task OnInitializedAsync()
     {
-        // Authorization check
         var user = await UserSession.GetCurrentUserAsync();
         if (user == null || !AuthorizationHelper.HasAccessToPage(user.Role, "/receiving"))
         {
@@ -129,10 +188,8 @@
                 int qty = receiveQuantities.GetValueOrDefault(item.POItemID, 0);
                 if (qty > 0)
                 {
-                    // 1. Update received quantity
                     item.QuantityReceived += qty;
 
-                    // 2. Add to pending stocking (to be assigned a location later)
                     var pending = new PendingStocking
                     {
                         SourceType = "Vendor",
@@ -141,7 +198,6 @@
                         LocationID = null
                     };
                     DbContext.PendingStocking.Add(pending);
-
                     anyReceived = true;
                 }
             }
@@ -153,15 +209,12 @@
                 return;
             }
 
-            // 3. If all items fully received, close the PO
             bool allFullyReceived = selectedPO.POItems.All(i => i.QuantityReceived >= i.QuantityOrdered);
             if (allFullyReceived)
                 selectedPO.Status = "Closed";
 
-            // 4. Save changes to database
             await DbContext.SaveChangesAsync();
 
-            // 5. Notify Accounts Payable
             var notification = new Notification
             {
                 RecipientRole = "Accounts Payable",
@@ -175,7 +228,6 @@
             successMessage = $"Successfully received items for PO #{selectedPO.PONumber}. Accounts Payable notified.";
             errorMessage = "";
 
-            // Refresh the list of open POs and reset selection
             await LoadOpenPOs();
             if (openPOs.Any())
                 SelectPO(openPOs.First());
@@ -188,4 +240,94 @@
             successMessage = "";
         }
     }
+
+    private async Task CreateNewProductAndPO()
+    {
+        if (string.IsNullOrWhiteSpace(newProduct.SKU) || string.IsNullOrWhiteSpace(newProduct.Name))
+        {
+            errorMessage = "SKU and Product Name are required.";
+            successMessage = "";
+            return;
+        }
+
+        try
+        {
+            // 1. Create the new product
+            var product = new Product
+            {
+                SKU = newProduct.SKU,
+                Name = newProduct.Name,
+                Category = newProduct.Category,
+                UnitPrice = newProduct.UnitPrice,
+                ReorderLevel = newProduct.ReorderLevel > 0 ? newProduct.ReorderLevel : 10
+            };
+            DbContext.Products.Add(product);
+            await DbContext.SaveChangesAsync();
+
+            // 2. Create a new purchase order
+            int newPONumber = await DbContext.PurchaseOrders.MaxAsync(po => (int?)po.PONumber) ?? 1000;
+            newPONumber++;
+
+            var purchaseOrder = new PurchaseOrder
+            {
+                PONumber = newPONumber,
+                VendorName = string.IsNullOrWhiteSpace(newProduct.VendorName) ? "New Vendor" : newProduct.VendorName,
+                OrderDate = DateTime.Now,
+                Status = "Pending"
+            };
+            DbContext.PurchaseOrders.Add(purchaseOrder);
+            await DbContext.SaveChangesAsync();
+
+            // 3. Add PO item
+            int orderQty = newProduct.OrderQuantity > 0 ? newProduct.OrderQuantity : 1;
+            var poItem = new POItem
+            {
+                PONumber = purchaseOrder.PONumber,
+                ProductID = product.ProductID,
+                QuantityOrdered = orderQty,
+                QuantityReceived = 0
+            };
+            DbContext.POItems.Add(poItem);
+            await DbContext.SaveChangesAsync();
+
+            // Close the modal (by JavaScript) – we can hide it via a simple JS call
+            await JsRuntime.InvokeVoidAsync("bootstrap.Modal.getInstance", "addProductModal").AsTask();
+            await JsRuntime.InvokeVoidAsync("bootstrap.Modal.hide", "addProductModal");
+
+            // Reset form
+            newProduct = new NewProductModel();
+
+            // Refresh open POs
+            await LoadOpenPOs();
+
+            // Automatically select the newly created PO
+            var newPO = openPOs.FirstOrDefault(po => po.PONumber == newPONumber);
+            if (newPO != null)
+                SelectPO(newPO);
+
+            successMessage = $"New product '{product.Name}' added with PO #{newPONumber}. You can now receive it.";
+            errorMessage = "";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Failed to create product: {ex.Message}";
+            successMessage = "";
+        }
+    }
+
+    // Helper model for the form
+    public class NewProductModel
+    {
+        public string SKU { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Category { get; set; } = "";
+        public decimal UnitPrice { get; set; } = 0;
+        public int ReorderLevel { get; set; } = 10;
+        public int OrderQuantity { get; set; } = 1;
+        public string VendorName { get; set; } = "";
+    }
+
+    // Inject JavaScript runtime for closing the modal
+    [Inject]
+    private IJSRuntime JsRuntime { get; set; }
 }

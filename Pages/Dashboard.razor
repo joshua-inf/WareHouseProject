@@ -2,8 +2,9 @@
 @page "/dashboard"
 @using Microsoft.EntityFrameworkCore
 @using HealthRecordsApp.Data
+@using HealthRecordsApp.Models
 @using HealthRecordsApp.Services
-@inject IServiceProvider ServiceProvider
+@inject HealthDbContext DbContext
 @inject NavigationManager Navigation
 @inject IUserSessionService UserSession
 
@@ -84,7 +85,6 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        // Authorization: only allow authenticated users
         var user = await UserSession.GetCurrentUserAsync();
         if (user == null)
         {
@@ -92,22 +92,27 @@ else
             return;
         }
 
-        await LoadMockData();
+        await LoadRealData();
     }
 
-    private async Task LoadMockData()
+    private async Task LoadRealData()
     {
-        totalProducts = 124;
-        pendingOrders = 8;
-        shippedToday = 3;
-        lowStockProducts = new List<LowStockItem>
-        {
-            new() { SKU = "BRK-001", Name = "Brake Pads (Set)", CurrentStock = 5, ReorderLevel = 10 },
-            new() { SKU = "OIL-5W30", Name = "Engine Oil 5W-30", CurrentStock = 2, ReorderLevel = 15 },
-            new() { SKU = "FLT-022", Name = "Oil Filter", CurrentStock = 4, ReorderLevel = 10 }
-        };
+        totalProducts = await DbContext.Products.CountAsync();
+        pendingOrders = await DbContext.CustomerOrders.CountAsync(o => o.Status == "New");
+        shippedToday = await DbContext.Shipments.CountAsync(s => s.ShippedDate.Date == DateTime.Today);
+
+        var lowStockQuery = from p in DbContext.Products
+                            join i in DbContext.Inventory on p.ProductID equals i.ProductID
+                            where i.QuantityOnHand <= p.ReorderLevel
+                            select new LowStockItem
+                            {
+                                SKU = p.SKU,
+                                Name = p.Name,
+                                CurrentStock = i.QuantityOnHand,
+                                ReorderLevel = p.ReorderLevel
+                            };
+        lowStockProducts = await lowStockQuery.ToListAsync();
         lowStockCount = lowStockProducts.Count;
-        await Task.CompletedTask;
     }
 
     public class LowStockItem
