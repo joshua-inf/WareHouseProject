@@ -1,7 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
-namespace HealthRecordsApp.Models
+namespace AutoPartsWarehouse.Models
 {
     public class POItem
     {

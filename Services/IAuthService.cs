@@ -1,5 +1,5 @@
 using System.Threading.Tasks;
-using HealthRecordsApp.Models;
+using AutoPartsWarehouse.Models;
 
 public interface IAuthService
 {

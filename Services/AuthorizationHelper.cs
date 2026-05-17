@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace HealthRecordsApp.Services
+namespace AutoPartsWarehouse.Services
 {
     public static class AuthorizationHelper
     {

@@ -1,9 +1,9 @@
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
-using HealthRecordsApp.Models;
+using AutoPartsWarehouse.Models;
 
-namespace HealthRecordsApp.Services
+namespace AutoPartsWarehouse.Services
 {
     public class UserSession : IUserSession
     {

@@ -1,4 +1,4 @@
-namespace HealthRecordsApp.Services
+namespace AutoPartsWarehouse.Services
 {
     public interface IAuthorizationHelper
     {

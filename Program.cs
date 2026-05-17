@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
-using HealthRecordsApp.Data;
+using AutoPartsWarehouse.Data;
 using Microsoft.EntityFrameworkCore;
-using HealthRecordsApp.Services;
+using AutoPartsWarehouse.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 

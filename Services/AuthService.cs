@@ -1,11 +1,11 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
-using HealthRecordsApp.Models;
+using AutoPartsWarehouse.Models;
 using Microsoft.EntityFrameworkCore;
-using HealthRecordsApp.Data;
+using AutoPartsWarehouse.Data;
 
-namespace HealthRecordsApp.Services
+namespace AutoPartsWarehouse.Services
 {
     public class AuthService : IAuthService
     {

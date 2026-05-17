@@ -1,7 +1,7 @@
 using System;
 using System.ComponentModel.DataAnnotations;
 
-namespace HealthRecordsApp.Models
+namespace AutoPartsWarehouse.Models
 {
     public class Notification
     {

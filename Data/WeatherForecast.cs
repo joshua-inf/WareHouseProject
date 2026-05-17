@@ -1,4 +1,4 @@
-namespace HealthRecordsApp.Data;
+namespace AutoPartsWarehouse.Data;
 
 public class WeatherForecast
 {

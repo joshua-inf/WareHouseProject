@@ -1,7 +1,7 @@
-using HealthRecordsApp.Models;
+using AutoPartsWarehouse.Models;
 using Microsoft.EntityFrameworkCore;
 
-namespace HealthRecordsApp.Data
+namespace AutoPartsWarehouse.Data
 {
     public class HealthDbContext : DbContext
     {

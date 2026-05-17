@@ -1,4 +1,4 @@
-namespace HealthRecordsApp.Models
+namespace AutoPartsWarehouse.Models
 {
     public class PasswordResetToken
     {

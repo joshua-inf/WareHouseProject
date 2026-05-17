@@ -1,7 +1,7 @@
 using System.Threading.Tasks;
-using HealthRecordsApp.Models;
+using AutoPartsWarehouse.Models;
 
-namespace HealthRecordsApp.Services
+namespace AutoPartsWarehouse.Services
 {
     public interface IUserSession
     {
