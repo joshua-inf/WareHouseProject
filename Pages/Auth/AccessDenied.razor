@@ -1,0 +1,26 @@
+@page "/access-denied"
+@layout EmptyLayout
+
+<div class="d-flex flex-column align-items-center justify-content-center min-vh-100 bg-light">
+    <div class="card shadow p-4 text-center" style="max-width: 450px; width: 100%; border-radius: 8px; border: none;">
+        <div class="card-body">
+            <h1 class="text-danger fw-bold mb-3" style="font-size: 2rem;">Access Denied</h1>
+            <p class="text-muted mb-4">
+                You do not have permission to view this page.
+            </p>
+            <button class="btn fw-bold text-white px-4" style="background-color: #e67e22; border-radius: 6px; padding: 10px 20px;"
+                    @onclick="@GoHome">
+                Go Back to Home
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Inject] NavigationManager Navigation { get; set; } = default!;
+
+    private void GoHome()
+    {
+        Navigation.NavigateTo("/", forceLoad: true); 
+    }
+}

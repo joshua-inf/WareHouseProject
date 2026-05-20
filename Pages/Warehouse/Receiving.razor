@@ -3,7 +3,7 @@
 @using AutoPartsWarehouse.Data
 @using AutoPartsWarehouse.Models
 @using AutoPartsWarehouse.Services
-@inject HealthDbContext DbContext
+@inject IWarehouseService WarehouseService
 @inject NavigationManager Navigation
 @inject IUserSessionService UserSession
 
@@ -156,11 +156,15 @@
 
     private async Task LoadOpenPOs()
     {
-        openPOs = await DbContext.PurchaseOrders
-            .Include(po => po.POItems)
-                .ThenInclude(pi => pi.Product)
-            .Where(po => po.Status != "Closed")
-            .ToListAsync();
+        var result = await WarehouseService.GetOpenPurchaseOrdersAsync();
+        if (result.Success && result.Data != null)
+        {
+            openPOs = result.Data.ToList();
+        }
+        else
+        {
+            errorMessage = result.Message;
+        }
     }
 
     private void SelectPO(PurchaseOrder po)
@@ -179,53 +183,10 @@
     {
         if (selectedPO == null) return;
 
-        try
+        var result = await WarehouseService.ReceivePOItemsAsync(selectedPO.PONumber, receiveQuantities);
+        if (result.Success)
         {
-            bool anyReceived = false;
-
-            foreach (var item in selectedPO.POItems)
-            {
-                int qty = receiveQuantities.GetValueOrDefault(item.POItemID, 0);
-                if (qty > 0)
-                {
-                    item.QuantityReceived += qty;
-
-                    var pending = new PendingStocking
-                    {
-                        SourceType = "Vendor",
-                        ProductID = item.ProductID,
-                        Quantity = qty,
-                        LocationID = null
-                    };
-                    DbContext.PendingStocking.Add(pending);
-                    anyReceived = true;
-                }
-            }
-
-            if (!anyReceived)
-            {
-                errorMessage = "No quantities entered to receive.";
-                successMessage = "";
-                return;
-            }
-
-            bool allFullyReceived = selectedPO.POItems.All(i => i.QuantityReceived >= i.QuantityOrdered);
-            if (allFullyReceived)
-                selectedPO.Status = "Closed";
-
-            await DbContext.SaveChangesAsync();
-
-            var notification = new Notification
-            {
-                RecipientRole = "Accounts Payable",
-                Message = $"PO #{selectedPO.PONumber} from {selectedPO.VendorName} has been partially/fully received. Please process payment.",
-                IsRead = false,
-                CreatedAt = DateTime.Now
-            };
-            DbContext.Notifications.Add(notification);
-            await DbContext.SaveChangesAsync();
-
-            successMessage = $"Successfully received items for PO #{selectedPO.PONumber}. Accounts Payable notified.";
+            successMessage = result.Message;
             errorMessage = "";
 
             await LoadOpenPOs();
@@ -234,63 +195,28 @@
             else
                 selectedPO = null;
         }
-        catch (Exception ex)
+        else
         {
-            errorMessage = $"Error: {ex.Message}";
+            errorMessage = result.Message;
             successMessage = "";
         }
     }
 
     private async Task CreateNewProductAndPO()
     {
-        if (string.IsNullOrWhiteSpace(newProduct.SKU) || string.IsNullOrWhiteSpace(newProduct.Name))
+        var result = await WarehouseService.CreateProductAndPurchaseOrderAsync(
+            newProduct.SKU,
+            newProduct.Name,
+            newProduct.Category,
+            newProduct.UnitPrice,
+            newProduct.ReorderLevel,
+            newProduct.OrderQuantity,
+            newProduct.VendorName
+        );
+
+        if (result.Success)
         {
-            errorMessage = "SKU and Product Name are required.";
-            successMessage = "";
-            return;
-        }
-
-        try
-        {
-            // 1. Create the new product
-            var product = new Product
-            {
-                SKU = newProduct.SKU,
-                Name = newProduct.Name,
-                Category = newProduct.Category,
-                UnitPrice = newProduct.UnitPrice,
-                ReorderLevel = newProduct.ReorderLevel > 0 ? newProduct.ReorderLevel : 10
-            };
-            DbContext.Products.Add(product);
-            await DbContext.SaveChangesAsync();
-
-            // 2. Create a new purchase order
-            int newPONumber = await DbContext.PurchaseOrders.MaxAsync(po => (int?)po.PONumber) ?? 1000;
-            newPONumber++;
-
-            var purchaseOrder = new PurchaseOrder
-            {
-                PONumber = newPONumber,
-                VendorName = string.IsNullOrWhiteSpace(newProduct.VendorName) ? "New Vendor" : newProduct.VendorName,
-                OrderDate = DateTime.Now,
-                Status = "Pending"
-            };
-            DbContext.PurchaseOrders.Add(purchaseOrder);
-            await DbContext.SaveChangesAsync();
-
-            // 3. Add PO item
-            int orderQty = newProduct.OrderQuantity > 0 ? newProduct.OrderQuantity : 1;
-            var poItem = new POItem
-            {
-                PONumber = purchaseOrder.PONumber,
-                ProductID = product.ProductID,
-                QuantityOrdered = orderQty,
-                QuantityReceived = 0
-            };
-            DbContext.POItems.Add(poItem);
-            await DbContext.SaveChangesAsync();
-
-            // Close the modal (by JavaScript) – we can hide it via a simple JS call
+            // Close the modal
             await JsRuntime.InvokeVoidAsync("bootstrap.Modal.getInstance", "addProductModal").AsTask();
             await JsRuntime.InvokeVoidAsync("bootstrap.Modal.hide", "addProductModal");
 
@@ -300,17 +226,16 @@
             // Refresh open POs
             await LoadOpenPOs();
 
-            // Automatically select the newly created PO
-            var newPO = openPOs.FirstOrDefault(po => po.PONumber == newPONumber);
-            if (newPO != null)
-                SelectPO(newPO);
+            // Select the newly created PO if available
+            if (openPOs.Any())
+                SelectPO(openPOs.Last());
 
-            successMessage = $"New product '{product.Name}' added with PO #{newPONumber}. You can now receive it.";
+            successMessage = result.Message;
             errorMessage = "";
         }
-        catch (Exception ex)
+        else
         {
-            errorMessage = $"Failed to create product: {ex.Message}";
+            errorMessage = result.Message;
             successMessage = "";
         }
     }

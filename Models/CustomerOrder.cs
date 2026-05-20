@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace AutoPartsWarehouse.Models
 {
@@ -22,6 +23,7 @@ namespace AutoPartsWarehouse.Models
         public string Status { get; set; } = "New"; // New, Fulfilled, Shipped
 
         [DataType(DataType.Currency)]
+        [Column(TypeName = "decimal(18,2)")]
         public decimal TotalAmount { get; set; }
 
         // Navigation

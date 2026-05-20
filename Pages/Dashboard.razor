@@ -4,7 +4,8 @@
 @using AutoPartsWarehouse.Data
 @using AutoPartsWarehouse.Models
 @using AutoPartsWarehouse.Services
-@inject HealthDbContext DbContext
+@inject IWarehouseService WarehouseService
+@inject IOrderService OrderService
 @inject NavigationManager Navigation
 @inject IUserSessionService UserSession
 
@@ -97,22 +98,27 @@ else
 
     private async Task LoadRealData()
     {
-        totalProducts = await DbContext.Products.CountAsync();
-        pendingOrders = await DbContext.CustomerOrders.CountAsync(o => o.Status == "New");
-        shippedToday = await DbContext.Shipments.CountAsync(s => s.ShippedDate.Date == DateTime.Today);
+        var totalProductsResult = await WarehouseService.GetTotalProductsCountAsync();
+        if (totalProductsResult.Success) totalProducts = totalProductsResult.Data;
 
-        var lowStockQuery = from p in DbContext.Products
-                            join i in DbContext.Inventory on p.ProductID equals i.ProductID
-                            where i.QuantityOnHand <= p.ReorderLevel
-                            select new LowStockItem
-                            {
-                                SKU = p.SKU,
-                                Name = p.Name,
-                                CurrentStock = i.QuantityOnHand,
-                                ReorderLevel = p.ReorderLevel
-                            };
-        lowStockProducts = await lowStockQuery.ToListAsync();
-        lowStockCount = lowStockProducts.Count;
+        var pendingOrdersResult = await OrderService.GetPendingOrdersCountAsync();
+        if (pendingOrdersResult.Success) pendingOrders = pendingOrdersResult.Data;
+
+        var shippedTodayResult = await OrderService.GetShippedOrdersCountTodayAsync();
+        if (shippedTodayResult.Success) shippedToday = shippedTodayResult.Data;
+
+        var lowStockResult = await WarehouseService.GetLowStockAlertsAsync();
+        if (lowStockResult.Success && lowStockResult.Data != null)
+        {
+            lowStockProducts = lowStockResult.Data.Select(x => new LowStockItem
+            {
+                SKU = x.SKU,
+                Name = x.Name,
+                CurrentStock = x.CurrentStock,
+                ReorderLevel = x.ReorderLevel
+            }).ToList();
+            lowStockCount = lowStockProducts.Count;
+        }
     }
 
     public class LowStockItem

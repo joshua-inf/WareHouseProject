@@ -3,7 +3,7 @@
 @using AutoPartsWarehouse.Data
 @using AutoPartsWarehouse.Models
 @using AutoPartsWarehouse.Services
-@inject HealthDbContext DbContext
+@inject IOrderService OrderService
 @inject NavigationManager Navigation
 @inject IUserSessionService UserSession
 
@@ -115,26 +115,19 @@
 
     private async Task LoadPendingOrders()
     {
-        try
+        var pendingResult = await OrderService.GetPendingOrdersAsync();
+        if (pendingResult.Success && pendingResult.Data != null)
         {
-            pendingOrders = await DbContext.CustomerOrders
-                .Include(o => o.OrderItems)
-                    .ThenInclude(oi => oi.Product)
-                .Where(o => o.Status == "New")
-                .OrderBy(o => o.OrderDate)
-                .ToListAsync();
-
-            // Pre-cache available stock for all products in all orders
-            var allProductIds = pendingOrders.SelectMany(o => o.OrderItems?.Select(i => i.ProductID) ?? new List<int>()).Distinct();
-            foreach (var pid in allProductIds)
+            pendingOrders = pendingResult.Data.ToList();
+            var cacheResult = await OrderService.PreCacheStockForOrdersAsync(pendingOrders);
+            if (cacheResult.Success && cacheResult.Data != null)
             {
-                var totalStock = await DbContext.Inventory.Where(i => i.ProductID == pid).SumAsync(i => i.QuantityOnHand);
-                stockCache[pid] = totalStock;
+                stockCache = cacheResult.Data;
             }
         }
-        catch (Exception ex)
+        else
         {
-            errorMessage = $"Error loading orders: {ex.Message}";
+            errorMessage = pendingResult.Message;
             successMessage = "";
         }
     }
@@ -165,56 +158,18 @@
     {
         if (selectedOrder == null) return;
 
-        try
+        var result = await OrderService.FulfillOrderAsync(selectedOrder.OrderID);
+        if (result.Success)
         {
-            using var transaction = await DbContext.Database.BeginTransactionAsync();
-
-            foreach (var item in (selectedOrder.OrderItems ?? new List<OrderItem>()))
-            {
-                int needed = item.Quantity;
-                var inventories = await DbContext.Inventory
-                    .Where(i => i.ProductID == item.ProductID && i.QuantityOnHand > 0)
-                    .OrderBy(i => i.InventoryID)
-                    .ToListAsync();
-
-                foreach (var inv in inventories)
-                {
-                    if (needed <= 0) break;
-                    int deduct = Math.Min(needed, inv.QuantityOnHand);
-                    inv.QuantityOnHand -= deduct;
-                    needed -= deduct;
-                    DbContext.Inventory.Update(inv);
-                }
-
-                if (needed > 0)
-                    throw new Exception($"Insufficient stock for product {item.Product?.Name}. Required {item.Quantity}, available {item.Quantity - needed}.");
-            }
-
-            selectedOrder.Status = "Fulfilled";
-            DbContext.CustomerOrders.Update(selectedOrder);
-
-            await DbContext.SaveChangesAsync();
-            await transaction.CommitAsync();
-
-            var notification = new Notification
-            {
-                RecipientRole = "Order Processing",
-                Message = $"Order #{selectedOrder.OrderNumber} has been fulfilled and is ready for shipping.",
-                IsRead = false,
-                CreatedAt = DateTime.Now
-            };
-            DbContext.Notifications.Add(notification);
-            await DbContext.SaveChangesAsync();
-
-            successMessage = $"Order {selectedOrder.OrderNumber} fulfilled. Order Processing notified.";
+            successMessage = result.Message;
             errorMessage = "";
 
             await LoadPendingOrders();
             selectedOrder = null;
         }
-        catch (Exception ex)
+        else
         {
-            errorMessage = $"Fulfillment failed: {ex.Message}";
+            errorMessage = result.Message;
             successMessage = "";
         }
     }

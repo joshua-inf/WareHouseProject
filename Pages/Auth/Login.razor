@@ -1,0 +1,263 @@
+@page "/login"
+@layout EmptyLayout
+@inject NavigationManager Navigation
+@inject IAuthService AuthService
+@inject IUserSessionService UserSession
+@using System.Timers
+
+<div class="container-fluid p-0 min-vh-100 d-flex bg-light">
+    <div class="row g-0 w-100 min-vh-100">
+        <!-- Left Side: Cover Image -->
+        <div class="col-md-6 d-none d-md-block" style="background: url('/images/warehouse_login_bg.png') no-repeat center center; background-size: cover;">
+        </div>
+
+        <!-- Right Side: Clean Centered Login Form -->
+        <div class="col-md-6 d-flex align-items-center justify-content-center bg-white p-4 p-md-5">
+            <div style="max-width: 400px; width: 100%;">
+                <h3 class="fw-bold text-dark border-start border-4 ps-3 mb-4" style="font-size: 1.6rem; border-color: #e67e22 !important;">🚗 AutoParts Warehouse</h3>
+
+                @if (!string.IsNullOrEmpty(ErrorMessage))
+                {
+                    <div class="alert alert-danger text-center py-2 px-3 mb-3 border-0" style="border-radius: 6px;">@ErrorMessage</div>
+                }
+
+                @if (!string.IsNullOrEmpty(SuccessMessage))
+                {
+                    <div class="alert alert-success text-center py-2 px-3 mb-3 border-0 fw-bold" style="border-radius: 6px;">@SuccessMessage</div>
+                }
+
+                @if (IsLockedOut)
+                {
+                    <div class="alert alert-danger text-center py-2 px-3 mb-3 border-0" style="border-radius: 6px;">Too many failed attempts. Please wait @Countdown seconds...</div>
+                }
+
+                @if (!ShowRecoveryForm)
+                {
+                    <EditForm Model="loginModel" OnValidSubmit="HandleLogin">
+                        <DataAnnotationsValidator />
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold text-dark mb-1">Email Address</label>
+                            <InputText @bind-Value="loginModel.Email" type="email" class="form-control" style="border-radius: 6px;" disabled="@isSubmitting" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold text-dark mb-1">Password</label>
+                            <InputText @bind-Value="loginModel.Password" type="password" class="form-control" style="border-radius: 6px;" disabled="@isSubmitting" />
+                        </div>
+
+                        <div class="mb-4">
+                            <label class="form-label fw-semibold text-dark mb-1">Role</label>
+                            <InputSelect @bind-Value="loginModel.Role" class="form-select" style="border-radius: 6px;" disabled="@isSubmitting">
+                                <option value="">-- Select Warehouse Role --</option>
+                                <option value="Receiving Clerk">Receiving Clerk</option>
+                                <option value="Stock Clerk">Stock Clerk</option>
+                                <option value="Fulfillment Officer">Fulfillment Officer</option>
+                                <option value="Shipping Officer">Shipping Officer</option>
+                                <option value="Administrator">Administrator</option>
+                            </InputSelect>
+                        </div>
+
+                        <button type="submit" class="btn w-100 fw-bold text-white mb-3 d-flex align-items-center justify-content-center" 
+                                style="background-color: #e67e22; border-radius: 6px; padding: 10px;" 
+                                disabled="@(IsLockedOut || isSubmitting)">
+                            @if (isSubmitting)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                <span>Logging in...</span>
+                            }
+                            else
+                            {
+                                <span>Login</span>
+                            }
+                        </button>
+                    </EditForm>
+
+                    <div class="text-center mt-2">
+                        <a href="#" class="text-decoration-none" style="color: #e67e22;" @onclick="() => ShowRecoveryForm = true" @onclick:preventDefault>Forgot password?</a>
+                    </div>
+
+                    <div class="text-center mt-2 text-muted">
+                        Don't have an account? <a href="/register" class="text-decoration-none" style="color: #e67e22;">Register here</a>
+                    </div>
+                }
+                else
+                {
+                    <h4 class="text-center mb-4 fw-bold text-dark">Recover Password</h4>
+                    <EditForm Model="recoveryModel" OnValidSubmit="HandleRecovery">
+                        <DataAnnotationsValidator />
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold text-dark mb-1">Username</label>
+                            <InputText @bind-Value="recoveryModel.Username" class="form-control" style="border-radius: 6px;" disabled="@isSubmitting" />
+                        </div>
+
+                        <div class="mb-4">
+                            <label class="form-label fw-semibold text-dark mb-1">Email</label>
+                            <InputText @bind-Value="recoveryModel.Email" type="email" class="form-control" style="border-radius: 6px;" disabled="@isSubmitting" />
+                        </div>
+
+                        <button type="submit" class="btn w-100 fw-bold text-white mb-3 d-flex align-items-center justify-content-center" 
+                                style="background-color: #e67e22; border-radius: 6px; padding: 10px;" 
+                                disabled="@isSubmitting">
+                            @if (isSubmitting)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                <span>Recovering...</span>
+                            }
+                            else
+                            {
+                                <span>Recover</span>
+                            }
+                        </button>
+
+                        <div class="text-center mt-2">
+                            <a href="#" class="text-decoration-none text-muted" @onclick="() => ShowRecoveryForm = false" @onclick:preventDefault>Back to Login</a>
+                        </div>
+                    </EditForm>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    // ********************
+    // * EXACT SAME LOGIC *
+    // ********************
+    private LoginModel loginModel = new();
+    private RecoveryModel recoveryModel = new();
+    private string ErrorMessage = "";
+    private string SuccessMessage = "";
+    private int FailedAttempts = 0;
+    private int Countdown = 10;
+    private bool IsLockedOut = false;
+    private bool ShowRecoveryForm = false;
+    private bool isSubmitting = false;
+    private System.Timers.Timer? LockoutTimer;
+
+    private async Task HandleLogin()
+    {
+        if (IsLockedOut || isSubmitting)
+            return;
+
+        isSubmitting = true;
+        ErrorMessage = "";
+        SuccessMessage = "";
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(loginModel.Email) ||
+                string.IsNullOrWhiteSpace(loginModel.Password) ||
+                string.IsNullOrWhiteSpace(loginModel.Role))
+            {
+                ErrorMessage = "Please fill in all fields and select a role.";
+                return;
+            }
+
+            var user = await AuthService.LoginByEmailAsync(loginModel.Email, loginModel.Password);
+
+            if (user != null && user.Role == loginModel.Role)
+            {
+                await UserSession.SetUserAsync(user);
+                SuccessMessage = "Successfully logged in!";
+                StateHasChanged();
+                await Task.Delay(2000);
+                Navigation.NavigateTo("/");
+            }
+            else
+            {
+                FailedAttempts++;
+                ErrorMessage = user == null ? "Invalid email or password." : "Wrong role selected.";
+
+                if (FailedAttempts >= 5)
+                    StartLockout();
+            }
+        }
+        catch (Exception)
+        {
+            ErrorMessage = "An error occurred during login. Please try again.";
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
+
+    private async Task HandleRecovery()
+    {
+        if (isSubmitting)
+            return;
+
+        if (string.IsNullOrWhiteSpace(recoveryModel.Username) ||
+            string.IsNullOrWhiteSpace(recoveryModel.Email))
+        {
+            ErrorMessage = "Please enter both Username and Email.";
+            SuccessMessage = "";
+            return;
+        }
+
+        isSubmitting = true;
+        ErrorMessage = "";
+        SuccessMessage = "";
+
+        try
+        {
+            var newPassword = await AuthService.RecoverPasswordAsync(recoveryModel.Username, recoveryModel.Email);
+
+            if (newPassword != null)
+            {
+                SuccessMessage = $"A reset link has been sent to: {recoveryModel.Email}";
+            }
+            else
+            {
+                ErrorMessage = "Invalid username or email.";
+            }
+        }
+        catch (Exception)
+        {
+            ErrorMessage = "An error occurred during recovery. Please try again.";
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
+
+    private void StartLockout()
+    {
+        IsLockedOut = true;
+        Countdown = 10;
+        LockoutTimer = new System.Timers.Timer(1000);
+        LockoutTimer.Elapsed += async (sender, args) =>
+        {
+            if (Countdown > 0)
+            {
+                Countdown--;
+                InvokeAsync(StateHasChanged);
+            }
+            else
+            {
+                IsLockedOut = false;
+                FailedAttempts = 0;
+                LockoutTimer.Stop();
+                LockoutTimer.Dispose();
+                await InvokeAsync(StateHasChanged);
+            }
+        };
+        LockoutTimer.Start();
+    }
+
+    public class LoginModel
+    {
+        public string Email { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+    }
+
+    public class RecoveryModel
+    {
+        public string Username { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+    }
+}

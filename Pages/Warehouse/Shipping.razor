@@ -3,7 +3,7 @@
 @using AutoPartsWarehouse.Data
 @using AutoPartsWarehouse.Models
 @using AutoPartsWarehouse.Services
-@inject HealthDbContext DbContext
+@inject IOrderService OrderService
 @inject NavigationManager Navigation
 @inject IUserSessionService UserSession
 
@@ -92,17 +92,14 @@
 
     private async Task LoadFulfilledOrders()
     {
-        try
+        var result = await OrderService.GetFulfilledOrdersAsync();
+        if (result.Success && result.Data != null)
         {
-            fulfilledOrders = await DbContext.CustomerOrders
-                .Include(o => o.OrderItems)
-                .Where(o => o.Status == "Fulfilled")
-                .OrderBy(o => o.OrderDate)
-                .ToListAsync();
+            fulfilledOrders = result.Data.ToList();
         }
-        catch (Exception ex)
+        else
         {
-            errorMessage = $"Error loading fulfilled orders: {ex.Message}";
+            errorMessage = result.Message;
             successMessage = "";
         }
     }
@@ -119,53 +116,19 @@
     private async Task ShipOrder()
     {
         if (selectedOrder == null) return;
-        if (string.IsNullOrWhiteSpace(carrier) || string.IsNullOrWhiteSpace(trackingNumber))
+
+        var result = await OrderService.ShipOrderAsync(selectedOrder.OrderID, carrier, trackingNumber);
+        if (result.Success)
         {
-            errorMessage = "Please enter both carrier and tracking number.";
-            successMessage = "";
-            return;
-        }
-
-        try
-        {
-            using var transaction = await DbContext.Database.BeginTransactionAsync();
-
-            selectedOrder.Status = "Shipped";
-            DbContext.CustomerOrders.Update(selectedOrder);
-
-            var shipment = new Shipment
-            {
-                OrderID = selectedOrder.OrderID,
-                Carrier = carrier,
-                TrackingNumber = trackingNumber,
-                ShippedDate = DateTime.Now,
-                Status = "Shipped"
-            };
-            DbContext.Shipments.Add(shipment);
-
-            await DbContext.SaveChangesAsync();
-
-            var notification = new Notification
-            {
-                RecipientRole = "Order Processing",
-                Message = $"Order #{selectedOrder.OrderNumber} has been shipped via {carrier}. Tracking: {trackingNumber}",
-                IsRead = false,
-                CreatedAt = DateTime.Now
-            };
-            DbContext.Notifications.Add(notification);
-            await DbContext.SaveChangesAsync();
-
-            await transaction.CommitAsync();
-
-            successMessage = $"Order {selectedOrder.OrderNumber} shipped. Notification sent to Order Processing.";
+            successMessage = result.Message;
             errorMessage = "";
 
             await LoadFulfilledOrders();
             selectedOrder = null;
         }
-        catch (Exception ex)
+        else
         {
-            errorMessage = $"Shipping failed: {ex.Message}";
+            errorMessage = result.Message;
             successMessage = "";
         }
     }

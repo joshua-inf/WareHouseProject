@@ -1,0 +1,187 @@
+@page "/register"
+@layout EmptyLayout
+@inject NavigationManager Navigation
+@inject IAuthService AuthService
+
+<div class="container-fluid p-0 min-vh-100 d-flex bg-light">
+    <div class="row g-0 w-100 min-vh-100">
+        <!-- Left Side: Cover Image -->
+        <div class="col-md-6 d-none d-md-block" style="background: url('/images/warehouse_login_bg.png') no-repeat center center; background-size: cover;">
+        </div>
+
+        <!-- Right Side: Clean Centered Registration Form -->
+        <div class="col-md-6 d-flex align-items-center justify-content-center bg-white p-4 p-md-5">
+            <div style="max-width: 400px; width: 100%;">
+                <h3 class="fw-bold text-dark border-start border-4 ps-3 mb-4" style="font-size: 1.6rem; border-color: #e67e22 !important;">🚗 Warehouse Access</h3>
+
+                <EditForm Model="registerModel" OnValidSubmit="HandleRegister">
+                    <DataAnnotationsValidator />
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold text-dark mb-1">Full Name</label>
+                        <InputText @bind-Value="registerModel.Username" class="form-control" style="border-radius: 6px;" disabled="@isSubmitting" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold text-dark mb-1">Email</label>
+                        <InputText @bind-Value="registerModel.Email" type="email" class="form-control" style="border-radius: 6px;" disabled="@isSubmitting" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold text-dark mb-1">Password</label>
+                        <InputText @bind-Value="registerModel.Password" type="password" class="form-control" style="border-radius: 6px;" disabled="@isSubmitting" />
+                    </div>
+
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold text-dark mb-1">Role</label>
+                        <InputSelect @bind-Value="registerModel.Role" class="form-select" style="border-radius: 6px;" disabled="@isSubmitting">
+                            <option value="">-- Select Warehouse Role --</option>
+                            <option value="Receiving Clerk">Receiving Clerk</option>
+                            <option value="Stock Clerk">Stock Clerk</option>
+                            <option value="Fulfillment Officer">Fulfillment Officer</option>
+                            <option value="Shipping Officer">Shipping Officer</option>
+                            <option value="Administrator">Administrator</option>
+                        </InputSelect>
+                    </div>
+
+                    <button type="submit" class="btn w-100 fw-bold text-white mb-3 d-flex align-items-center justify-content-center" 
+                            style="background-color: #e67e22; border-radius: 6px; padding: 10px;" 
+                            disabled="@isSubmitting">
+                        @if (isSubmitting)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Signing Up...</span>
+                        }
+                        else
+                        {
+                            <span>Sign Up</span>
+                        }
+                    </button>
+                </EditForm>
+
+                <div class="text-center mt-2 text-muted">
+                    Already have an account? <a href="/login" class="text-decoration-none" style="color: #e67e22;">Sign in</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Floating Premium Toast Notification / Snackbar -->
+@if (showToast)
+{
+    <div class="position-fixed top-0 end-0 p-3 animate-fade-in" style="z-index: 1100;">
+        <div class="toast show align-items-center text-white bg-@toastBg border-0 shadow-lg" role="alert" aria-live="assertive" aria-atomic="true" style="border-radius: 8px; min-width: 300px; font-family: 'Outfit', 'Inter', sans-serif;">
+            <div class="d-flex p-2">
+                <div class="toast-body fw-semibold flex-grow-1 d-flex align-items-center">
+                    <span class="me-2" style="font-size: 1.25rem;">@toastIcon</span>
+                    <span>@toastMessage</span>
+                </div>
+                <button type="button" class="btn-close btn-close-white m-auto me-2" @onclick="CloseToast" aria-label="Close"></button>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .animate-fade-in {
+        animation: fadeInRight 0.3s ease-in-out forwards;
+    }
+    @@keyframes fadeInRight {
+        from {
+            opacity: 0;
+            transform: translateX(100%);
+        }
+        to {
+            opacity: 1;
+            transform: translateX(0);
+        }
+    }
+</style>
+
+@code {
+    private RegisterModel registerModel = new();
+    private bool isSubmitting = false;
+    
+    // Toast Notification State
+    private bool showToast = false;
+    private string toastMessage = "";
+    private string toastBg = "danger";
+    private string toastIcon = "❌";
+
+    private void ShowToastNotification(string message, bool isSuccess)
+    {
+        toastMessage = message;
+        toastBg = isSuccess ? "success" : "danger";
+        toastIcon = isSuccess ? "✅" : "⚠️";
+        showToast = true;
+        StateHasChanged();
+
+        // Auto-dismiss after 4 seconds
+        _ = Task.Delay(4000).ContinueWith(_ =>
+        {
+            showToast = false;
+            InvokeAsync(StateHasChanged);
+        });
+    }
+
+    private void CloseToast()
+    {
+        showToast = false;
+    }
+
+    private async Task HandleRegister()
+    {
+        if (isSubmitting) return;
+
+        if (string.IsNullOrWhiteSpace(registerModel.Username) ||
+            string.IsNullOrWhiteSpace(registerModel.Email) ||
+            string.IsNullOrWhiteSpace(registerModel.Password) ||
+            string.IsNullOrWhiteSpace(registerModel.Role))
+        {
+            ShowToastNotification("Please fill in all fields (Full Name, Email, Password, and Role).", false);
+            return;
+        }
+
+        isSubmitting = true;
+        StateHasChanged();
+
+        try
+        {
+            var result = await AuthService.RegisterUserAsync(
+                registerModel.Username,
+                registerModel.Email,
+                registerModel.Password,
+                registerModel.Role
+            );
+
+            if (result)
+            {
+                ShowToastNotification("Registration successful! Redirecting to login...", true);
+                StateHasChanged();
+                await Task.Delay(2000);
+                Navigation.NavigateTo("/login");
+            }
+            else
+            {
+                ShowToastNotification("Email address or username already exists.", false);
+            }
+        }
+        catch (Exception)
+        {
+            ShowToastNotification("An error occurred. Please try again later.", false);
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
+
+    public class RegisterModel
+    {
+        public string Username { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+    }
+}

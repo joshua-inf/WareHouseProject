@@ -3,7 +3,7 @@
 @using AutoPartsWarehouse.Data
 @using AutoPartsWarehouse.Models
 @using AutoPartsWarehouse.Services
-@inject HealthDbContext DbContext
+@inject INotificationService NotificationService
 @inject NavigationManager Navigation
 @inject IUserSessionService UserSession
 
@@ -82,31 +82,22 @@ else
 
     private async Task LoadNotifications()
     {
-        // Get notifications for the user's role (or all if Admin)
-        if (currentUserRole == "Administrator")
+        if (string.IsNullOrEmpty(currentUserRole)) return;
+
+        var result = await NotificationService.GetNotificationsForRoleAsync(currentUserRole);
+        if (result.Success && result.Data != null)
         {
-            notifications = await DbContext.Notifications
-                .OrderByDescending(n => n.CreatedAt)
-                .ToListAsync();
+            notifications = result.Data.ToList();
+            unreadCount = notifications.Count(n => !n.IsRead);
         }
-        else
-        {
-            notifications = await DbContext.Notifications
-                .Where(n => n.RecipientRole == currentUserRole)
-                .OrderByDescending(n => n.CreatedAt)
-                .ToListAsync();
-        }
-        unreadCount = notifications.Count(n => !n.IsRead);
         StateHasChanged();
     }
 
     private async Task MarkAsRead(int notificationId)
     {
-        var notif = await DbContext.Notifications.FindAsync(notificationId);
-        if (notif != null)
+        var result = await NotificationService.MarkAsReadAsync(notificationId);
+        if (result.Success)
         {
-            notif.IsRead = true;
-            await DbContext.SaveChangesAsync();
             await LoadNotifications();
         }
     }

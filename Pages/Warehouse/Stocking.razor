@@ -3,7 +3,7 @@
 @using AutoPartsWarehouse.Data
 @using AutoPartsWarehouse.Models
 @using AutoPartsWarehouse.Services
-@inject HealthDbContext DbContext
+@inject IWarehouseService WarehouseService
 @inject NavigationManager Navigation
 @inject IUserSessionService UserSession
 
@@ -52,7 +52,7 @@
         {
             <div class="card">
                 <div class="card-header bg-primary text-white">
-                    Assign Location for @selectedPending.Product?.Name
+                     Assign Location for @selectedPending.Product?.Name
                 </div>
                 <div class="card-body">
                     <div class="form-group mb-3">
@@ -112,14 +112,17 @@
 
     private async Task LoadData()
     {
-        // Load pending items that have not been assigned a location yet
-        pendingItems = await DbContext.PendingStocking
-            .Include(p => p.Product)
-            .Where(p => p.LocationID == null)
-            .ToListAsync();
+        var pendingResult = await WarehouseService.GetPendingStockingAsync();
+        if (pendingResult.Success && pendingResult.Data != null)
+        {
+            pendingItems = pendingResult.Data.Where(p => p.LocationID == null).ToList();
+        }
 
-        // Load all warehouse locations for dropdown
-        locations = await DbContext.WarehouseLocations.ToListAsync();
+        var locResult = await WarehouseService.GetWarehouseLocationsAsync();
+        if (locResult.Success && locResult.Data != null)
+        {
+            locations = locResult.Data.ToList();
+        }
     }
 
     private void ShowAssignForm(PendingStocking pending)
@@ -148,55 +151,16 @@
         var location = locations.FirstOrDefault(l => l.LocationCode == selectedLocationCode);
         if (location == null) return;
 
-        try
+        var result = await WarehouseService.StockPendingItemAsync(selectedPending.PendingID, location.LocationID, stockQuantity);
+        if (result.Success)
         {
-            // 1. Update PendingStocking with location (optional – we could delete it after assignment)
-            selectedPending.LocationID = location.LocationID;
-            DbContext.PendingStocking.Update(selectedPending);
-
-            // 2. Add to Inventory (or update if product already exists at that location)
-            var existingInventory = await DbContext.Inventory
-                .FirstOrDefaultAsync(i => i.ProductID == selectedPending.ProductID && i.LocationID == location.LocationID);
-
-            if (existingInventory != null)
-            {
-                existingInventory.QuantityOnHand += stockQuantity;
-                existingInventory.LastUpdated = DateTime.Now;
-                DbContext.Inventory.Update(existingInventory);
-            }
-            else
-            {
-                var newInventory = new Inventory
-                {
-                    ProductID = selectedPending.ProductID,
-                    LocationID = location.LocationID,
-                    QuantityOnHand = stockQuantity,
-                    LastUpdated = DateTime.Now
-                };
-                DbContext.Inventory.Add(newInventory);
-            }
-
-            // 3. Reduce the pending quantity (or remove if fully stocked)
-            if (stockQuantity >= selectedPending.Quantity)
-            {
-                DbContext.PendingStocking.Remove(selectedPending);
-            }
-            else
-            {
-                selectedPending.Quantity -= stockQuantity;
-                DbContext.PendingStocking.Update(selectedPending);
-            }
-
-            await DbContext.SaveChangesAsync();
-
-            // Refresh
+            locationResult = $"Assigned {stockQuantity} of {selectedPending?.Product?.Name} to {selectedLocationCode}.";
             await LoadData();
             CancelAssign();
-            locationResult = $"Assigned {stockQuantity} of {selectedPending?.Product?.Name} to {selectedLocationCode}.";
         }
-        catch (Exception ex)
+        else
         {
-            locationResult = $"Error: {ex.Message}";
+            locationResult = result.Message;
         }
     }
 
@@ -204,26 +168,24 @@
     {
         if (string.IsNullOrEmpty(querySKU)) return;
 
-        var product = await DbContext.Products.FirstOrDefaultAsync(p => p.SKU == querySKU);
-        if (product == null)
+        var result = await WarehouseService.GetInventoryBySkuAsync(querySKU);
+        if (result.Success && result.Data != null)
         {
-            locationResult = $"Product with SKU '{querySKU}' not found.";
-            return;
-        }
-
-        var inventory = await DbContext.Inventory
-            .Include(i => i.WarehouseLocation)
-            .Where(i => i.ProductID == product.ProductID && i.QuantityOnHand > 0)
-            .ToListAsync();
-
-        if (inventory.Any())
-        {
-            locationResult = $"Product '{product.Name}' is located at: " +
-                             string.Join(", ", inventory.Select(i => $"{i.WarehouseLocation?.LocationCode} (Qty: {i.QuantityOnHand})"));
+            var inventory = result.Data.ToList();
+            string productName = result.Message; // Product Name returned in message on success
+            if (inventory.Any())
+            {
+                locationResult = $"Product '{productName}' is located at: " +
+                                 string.Join(", ", inventory.Select(i => $"{i.WarehouseLocation?.LocationCode} (Qty: {i.QuantityOnHand})"));
+            }
+            else
+            {
+                locationResult = $"Product '{productName}' has no stock in any location.";
+            }
         }
         else
         {
-            locationResult = $"Product '{product.Name}' has no stock in any location.";
+            locationResult = result.Message;
         }
     }
 }
